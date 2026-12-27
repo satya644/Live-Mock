@@ -1,0 +1,100 @@
+<!doctype html><html lang="hi-Latn"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Live Mock</title><link rel="stylesheet" href="style.css">
+<h1>Live Mock</h1>
+<section id="login" hidden><h2>Login</h2><input id="lname" placeholder="Tumhara naam"><input id="lphone" inputmode="numeric" placeholder="Mobile number"><button id="go" class="wide">Login karo</button></section>
+<main id="homeview" hidden>
+<section id="home"><h2 id="hello"></h2><input id="code" inputmode="numeric" placeholder="Room code"><button id="join" class="wide">Join karo</button></section>
+<div id="bar" hidden><b id="info"></b><div id="pal"></div></div>
+<div id="paper"></div><button id="submit" class="wide" hidden>Test submit karo</button><div id="result"></div></main>
+<main id="profile" hidden><section class="hero"><div>Overall rank</div><strong id="orank">-</strong><div id="osum"></div></section>
+<section><h2>Profile</h2><input id="pname" aria-label="Naam"><input id="pphone" inputmode="numeric" aria-label="Mobile number"><button id="save" class="wide">Badlav save karo</button><button id="out">Logout</button></section>
+<section><h2>Mere tests</h2><div id="history"></div></section></main>
+<nav id="nav" hidden>
+<a href="#home"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg>Home</a>
+<a href="#profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Profile</a></nav>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.8.1/socket.io.min.js"></script>
+<script>
+const s=io(location.hostname.endsWith('github.io')?'https://live-mock.onrender.com':location.origin),$=id=>document.getElementById(id);
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return this[k]}},set(k,v){this[k]=v;try{v?localStorage.setItem(k,v):localStorage.removeItem(k)}catch(e){}}};
+let token=store.get('mockToken'),room=null,st,offset=0,mine={},done=false,list=[],myName='';
+const el=(tag,text,parent)=>{const e=document.createElement(tag);e.textContent=text;parent.append(e);return e;};
+function show(){
+  const page=location.hash==='#profile'?'profile':'homeview';
+  $('login').hidden=!!token;$('nav').hidden=!token;
+  $('homeview').hidden=!token||page!=='homeview';$('profile').hidden=!token||page!=='profile';
+  document.querySelectorAll('nav a').forEach((a,i)=>a.className=(i===1)===(page==='profile')?'on':'');
+  if(token&&page==='profile')loadMe();
+}
+function logout(){token=null;store.set('mockToken','');sessionStorage.removeItem('room');location.hash='';location.reload();}
+function setName(n){myName=n;$('hello').textContent='Namaste, '+n;}
+function loadMe(){
+  s.emit('me',{token},d=>{
+    if(d.logout)return logout();if(d.error)return alert(d.error);
+    setName(d.name);$('pname').value=d.name;$('pphone').value=d.phone;
+    const x=d.stats;$('orank').textContent=x?'#'+x.rank:'-';$('osum').textContent=x?x.tests+' tests, '+x.total+' marks':'Abhi koi test nahi diya';
+    $('history').textContent='';if(x)x.history.reverse().forEach(t=>el('p',new Date(t.at).toLocaleDateString('en-IN')+' (code '+t.code+'): '+t.score+' marks, rank '+t.rank+'/'+t.of,$('history')));
+  });
+}
+$('go').onclick=()=>s.emit('login',{name:$('lname').value,phone:$('lphone').value},d=>{
+  if(d.error)return alert(d.error);token=d.token;store.set('mockToken',token);setName(d.name);show();
+});
+$('save').onclick=()=>s.emit('update',{token,name:$('pname').value,phone:$('pphone').value},d=>{
+  if(d.logout)return logout();if(d.error)return alert(d.error);setName(d.name);alert('Save ho gaya');
+});
+$('out').onclick=()=>{if(confirm('Logout karein?'))logout();};
+function join(code){
+  s.emit('join',{token,code},d=>{
+    if(d.logout)return logout();
+    if(d.error){sessionStorage.removeItem('room');return alert(d.error);}
+    if(d.old)return saved(d.old);
+    room=d.code;sessionStorage.setItem('room',room);mine=d.ans;done=d.done;
+    $('home').hidden=true;$('bar').hidden=false;$('result').textContent='';if(d.paper)draw(d.paper);
+  });
+}
+$('join').onclick=()=>join($('code').value.trim());
+s.on('connect',()=>{const c=sessionStorage.getItem('room');if(token&&c)join(c);if(token)loadMe();});
+const rankIn=(board,p)=>1+board.filter(x=>x.score>p.score).length;
+function table(board,you,box){
+  const t=el('table','',box),row=(c,tag)=>{const tr=el('tr','',t);c.forEach(v=>el(tag,v,tr));return tr;};
+  row(['Rank','Naam','Marks','Sahi','Galat'],'th');
+  board.forEach(p=>{const tr=row([rankIn(board,p),p.name,p.score,p.right,p.wrong],'td');if(you(p))tr.className='me';});
+}
+function saved(d){
+  sessionStorage.removeItem('room');$('result').textContent='';
+  const c=el('section','',$('result'));el('h2','Saved result',c);table(d.board,p=>p.name===myName,c);
+}
+function palette(){
+  $('pal').textContent='';if(!st||st.status!=='live')return;
+  list.forEach((q,i)=>{const b=el('button',i+1,$('pal'));if(mine[i]!==undefined)b.className='on';b.onclick=()=>$('q'+i).scrollIntoView({block:'center'});});
+}
+function set(i,o){if(o===null)delete mine[i];else mine[i]=o;s.emit('answer',{i,o});palette();}
+function draw(qs){
+  list=qs;$('paper').textContent='';
+  qs.forEach((q,i)=>{
+    const f=el('fieldset','',$('paper'));f.id='q'+i;f.disabled=done;el('p',(i+1)+'. '+q.q,f);
+    q.options.forEach((o,j)=>{const l=el('label','',f),x=document.createElement('input');x.type='radio';x.name='q'+i;x.checked=mine[i]===j;x.onchange=()=>set(i,j);l.append(x,' '+o);});
+    el('button','Answer hatao',f).onclick=()=>{f.querySelectorAll('input').forEach(x=>x.checked=false);set(i,null);};
+  });
+  palette();
+}
+s.on('paper',draw);
+function bar(){
+  if(!st)return;
+  const left=Math.max(0,Math.ceil((st.end-Date.now()-offset)/1000));
+  $('info').textContent=st.status==='wait'?'Jud gaye: '+st.total+'. Test shuru hone ka wait karo.':st.status==='live'?(done?'Submit ho gaya. ':'')+'Time: '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0'):'Test khatam';
+  $('submit').hidden=st.status!=='live'||done;
+  $('info').className=st.status==='wait'?'wait':st.status==='live'&&left<=60?'low':'';
+}
+s.on('state',d=>{const changed=!st||st.status!==d.status;st=d;offset=d.now-Date.now();bar();if(changed)palette();});
+setInterval(bar,1000);
+$('submit').onclick=()=>{if(!confirm('Submit kar dein?'))return;done=true;s.emit('submit');document.querySelectorAll('fieldset').forEach(f=>f.disabled=true);bar();};
+s.on('result',d=>{
+  sessionStorage.removeItem('room');$('paper').textContent='';$('result').textContent='';$('pal').textContent='';scrollTo(0,0);
+  const me=d.board.find(p=>p.id===d.you),hero=el('section','',$('result'));hero.className='hero';
+  el('div','Tumhari rank',hero);el('strong','#'+rankIn(d.board,me),hero);el('div',d.board.length+' students mein se',hero);
+  el('p',me.score+' marks, '+me.right+' sahi, '+me.wrong+' galat, accuracy '+me.acc+'%',hero);
+  const top=el('section','',$('result'));el('h2','Leaderboard',top);table(d.board,p=>p.id===d.you,top);
+  d.key.forEach((q,i)=>{const c=el('section','',$('result'));el('p',(i+1)+'. '+q.q,c);el('b','Sahi: '+q.options[q.answer],c);c.className=d.ans[i]===undefined?'skip':d.ans[i]===q.answer?'ok':'no';
+    el('div','Tumhara: '+(d.ans[i]===undefined?'chhod diya':q.options[d.ans[i]]),c);});
+});
+addEventListener('hashchange',show);show();
+</script></html>
