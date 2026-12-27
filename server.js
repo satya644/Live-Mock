@@ -13,7 +13,7 @@ const paper=r=>r.questions.map(({q,options})=>({q,options}));
 function send(r){
   const base={code:r.code,status:r.status,end:r.end,now:Date.now(),total:r.players.length,q:r.questions.length};
   io.to(r.code).emit('state',base);
-  io.to('admin:'+r.code).emit('room',{...base,players:r.players.map(p=>({name:p.name,done:p.done,count:count(p)}))});
+  io.of('/admin').to('admin:'+r.code).emit('room',{...base,players:r.players.map(p=>({name:p.name,done:p.done,count:count(p)}))});
 }
 function result(r){
   const board=r.players.map(p=>{
@@ -28,7 +28,7 @@ function finish(r){
   if(r.status!=='live')return;
   r.status='over';clearTimeout(r.timer);send(r);
   r.players.forEach(p=>emitResult(r,p));
-  io.to('admin:'+r.code).emit('board',result(r).board);
+  io.of('/admin').to('admin:'+r.code).emit('board',result(r).board);
 }
 io.of('/admin').use((s,next)=>{
   const ip=s.handshake.headers['x-forwarded-for']||s.handshake.address;
