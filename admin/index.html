@@ -1,0 +1,80 @@
+<!doctype html><html lang="hi-Latn"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Mock Admin</title><link rel="stylesheet" href="style.css">
+<h1>Mock Admin</h1>
+<div id="net" hidden>Server se jud raha hai… (1 minute lag sakta hai)</div>
+<section id="login"><input id="pass" type="password" placeholder="Admin password"><button id="go" class="wide">Login</button></section>
+<main id="dash" hidden>
+<div id="v-home">
+<section id="live" hidden><h2 id="head"></h2><button id="start">Start test</button> <button id="end">End test</button><pre id="players"></pre><pre id="board"></pre></section>
+<section><h2>Chal rahe live mock</h2><div id="rooms"></div></section>
+<section><h2>Saved mocks</h2><div id="saved"></div></section>
+<section><h2>Result</h2><div id="mocks"></div></section>
+<button id="refresh">Refresh</button> <button id="out">Logout</button></div>
+<div id="v-upload" hidden><section><h2>Upload mock</h2><input id="title" placeholder="Mock ka naam"><input id="file" type="file" accept="application/pdf"><textarea id="text" rows="10" placeholder="1. Sawal&#10;A) option&#10;B) option&#10;Ans: A"></textarea>
+<label>Minutes<input id="minutes" type="number" value="60"></label><label>Sahi ke marks<input id="marks" type="number" value="2"></label><label>Galat par katega<input id="negative" type="number" value="0.5" step="0.25"></label>
+<button id="create" class="wide">🔴 Live mock banao (room code)</button><button id="keep" class="wide">💾 Saved mock banao (app mein)</button></section></div>
+<div id="v-users" hidden><section><h2>Users</h2><input id="find" placeholder="Naam ya number dhoondho"><div id="users" class="scroll"></div></section></div>
+<nav><a href="#home">🏠<br>Home</a><a href="#upload">⬆️<br>Upload</a><a href="#users">👥<br>Users</a></nav></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.8.1/socket.io.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),el=(t,x,p)=>{const e=document.createElement(t);e.textContent=x;p.append(e);return e;};
+let s,code;
+const get=k=>{try{return localStorage.getItem(k)}catch(e){return null}},put=(k,v)=>{try{v?localStorage.setItem(k,v):localStorage.removeItem(k)}catch(e){}};
+let people=[];
+const act=(ev,d)=>s.emit(ev,d,r=>{if(r.error)alert(r.error);load();});
+function drawUsers(){
+  const q=$('find').value.toLowerCase(),box=$('users');box.textContent='';const t=el('table','',box);
+  const h=el('tr','',t);['Rank','Naam','Phone','Mock','Marks',''].forEach(v=>el('th',v,h));
+  people.filter(u=>(u.name+' '+u.phone).toLowerCase().includes(q)).forEach(u=>{const tr=el('tr','',t);[u.rank,u.name,u.phone,u.tests,u.total].forEach(v=>el('td',v,tr));
+    el('button','Hatao',el('td','',tr)).onclick=()=>{if(confirm(u.name+' ko hatana hai?'))act('remove',{id:u.id});};});
+}
+function load(){
+  s.emit('users',{},d=>{if(d.error)return retry();people=d.list;drawUsers();});
+  s.emit('library',{},d=>{
+    if(d.error)return;const box=$('saved');box.textContent='';
+    d.list.forEach(m=>{const row=el('p',m.title+' ('+m.n+' sawal, '+m.minutes+' min) ',box);
+      el('button','Naam badlo',row).onclick=()=>{const t=prompt('Naya naam',m.title);if(t)act('renamemock',{id:m.id,title:t});};
+      row.append(' ');el('button','Delete',row).onclick=()=>{if(confirm(m.title+' delete karein?'))act('delmock',{id:m.id});};});
+    if(!d.list.length)box.textContent='Koi saved mock nahi hai';
+  });
+  s.emit('mocks',{},d=>{
+    if(d.error)return;const live=$('rooms'),past=$('mocks');live.textContent=past.textContent='';
+    d.live.forEach(m=>{el('button',m.title+' — code '+m.code+' ('+m.students+' students)',live).onclick=()=>{code=m.code;$('board').textContent='';$('live').hidden=false;s.emit('watch',code);scrollTo(0,0);};});
+    d.past.forEach(m=>{const x=el('details','',past);el('summary',(m.title||'Mock')+', '+new Date(m.at).toLocaleDateString('en-IN')+', '+m.board.length+' students',x);
+      m.board.forEach((p,i)=>el('div',(i+1)+'. '+p.name+': '+p.score+' marks',x));});
+    if(!d.live.length)live.textContent='Abhi koi live mock nahi';if(!d.past.length)past.textContent='Abhi koi result nahi';
+  });
+}
+function page(){
+  const p=['#upload','#users'].includes(location.hash)?location.hash.slice(1):'home';
+  ['home','upload','users'].forEach(v=>$('v-'+v).hidden=v!==p);
+  document.querySelectorAll('nav a').forEach(x=>x.className=x.hash==='#'+p?'on':'');scrollTo(0,0);
+}
+function connect(auth){
+  if(s)s.disconnect();
+  s=io(location.hostname.endsWith('github.io')?'https://live-mock.onrender.com/admin':'/admin',{auth});
+  s.on('disconnect',()=>$('net').hidden=false);
+  s.on('connect',()=>$('net').hidden=true);
+  s.on('token',t=>put('adminToken',t));
+  s.on('connect',()=>{s.auth={token:get('adminToken')||auth.token,password:auth.password};$('login').hidden=true;$('dash').hidden=false;if(code)s.emit('watch',code);load();});
+  s.on('connect_error',e=>{$('net').hidden=/Password|koshish/.test(e.message);if(/Password|koshish/.test(e.message)){put('adminToken','');$('login').hidden=false;$('dash').hidden=true;alert(e.message);}});
+  s.on('room',d=>{
+    $('head').textContent='Room code: '+d.code+' ('+d.q+' sawal, '+d.total+' students)';
+    $('start').hidden=d.status!=='wait';$('end').hidden=d.status!=='live';
+    $('players').textContent=d.players.map(p=>p.name+': '+p.count+' attempt'+(p.done?' (submit)':'')).join('\n');
+  });
+  s.on('board',b=>{$('board').textContent='Leaderboard\n'+b.map((p,i)=>(i+1)+'. '+p.name+': '+p.score).join('\n');setTimeout(load,1500);});
+}
+function retry(){$('net').hidden=false;setTimeout(()=>{if(s.connected){$('net').hidden=true;load();}},4000);}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&s&&!s.connected)s.disconnect().connect();});
+$('go').onclick=()=>connect({password:$('pass').value});
+if(get('adminToken'))connect({token:get('adminToken')});
+$('out').onclick=()=>{put('adminToken','');location.reload();};
+$('refresh').onclick=load;$('find').oninput=drawUsers;addEventListener('hashchange',page);page();
+$('file').onchange=()=>s.emit('pdf',$('file').files[0],d=>{if(d.error)return alert(d.error);$('text').value=d.text;if(!$('title').value)$('title').value=($('file').files[0].name||'').replace(/\.pdf$/i,'').slice(0,60);});
+$('create').onclick=()=>s.emit('create',{title:$('title').value,text:$('text').value,minutes:$('minutes').value,marks:$('marks').value,negative:$('negative').value},d=>{
+  if(d.error)return alert(d.error);code=d.code;$('board').textContent='';$('live').hidden=false;location.hash='home';load();});
+$('keep').onclick=()=>s.emit('savemock',{title:$('title').value,text:$('text').value,minutes:$('minutes').value,marks:$('marks').value,negative:$('negative').value},d=>{
+  if(d.error)return alert(d.error);alert('Mock save ho gaya');$('text').value='';$('title').value='';$('file').value='';location.hash='home';load();});
+$('start').onclick=()=>s.emit('start');
+$('end').onclick=()=>{if(confirm('Sabka test khatam karein?'))s.emit('end');};
+</script></html>
