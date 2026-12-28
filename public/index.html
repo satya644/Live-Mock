@@ -1,0 +1,133 @@
+<!doctype html><html lang="hi-Latn"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Live Mock</title><link rel="stylesheet" href="style.css">
+<h1>Live Mock</h1>
+<section id="login" hidden><h2>Login</h2><input id="lname" placeholder="Tumhara naam"><input id="lphone" inputmode="numeric" placeholder="Mobile number"><button id="go" class="wide">Login karo</button></section>
+<main id="homeview" hidden>
+<section id="home"><h2 id="hello"></h2><input id="code" inputmode="numeric" placeholder="Room code"><button id="join" class="wide">Join karo</button></section>
+<div id="last"></div>
+<section id="lib"><h2>Mock tests</h2><div id="mlist"></div></section>
+<div id="bar" hidden><b id="info"></b><div id="pal"></div></div>
+<div id="paper"></div><button id="submit" class="wide" hidden>Test submit karo</button><div id="result"></div></main>
+<main id="profile" hidden><section class="hero"><div>Overall rank</div><strong id="orank">-</strong><div id="osum"></div></section>
+<section><h2>Profile</h2><input id="pname" aria-label="Naam"><input id="pphone" inputmode="numeric" aria-label="Mobile number"><button id="save" class="wide">Badlav save karo</button><button id="out">Logout</button></section>
+<section><h2>Mere tests</h2><div id="history"></div></section></main>
+<main id="ranks" hidden><section><h2>Sabki rank</h2><div id="all" class="scroll"></div></section></main>
+<nav id="nav" hidden>
+<a href="#home"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg>Home</a>
+<a href="#ranks"><svg viewBox="0 0 24 24"><path d="M5 21v-8M12 21V4M19 21v-11"/></svg>Rank</a>
+<a href="#profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Profile</a></nav>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.8.1/socket.io.min.js"></script>
+<script>
+const s=io(location.hostname.endsWith('github.io')?'https://live-mock.onrender.com':location.origin),$=id=>document.getElementById(id);
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return this[k]}},set(k,v){this[k]=v;try{v?localStorage.setItem(k,v):localStorage.removeItem(k)}catch(e){}}};
+let token=store.get('mockToken'),room=null,st,offset=0,mine={},done=false,list=[],myName='';
+const el=(tag,text,parent)=>{const e=document.createElement(tag);e.textContent=text;parent.append(e);return e;};
+function show(){
+  const page=['#profile','#ranks'].includes(location.hash)?location.hash.slice(1):'homeview';
+  $('login').hidden=!!token;$('nav').hidden=!token;
+  ['homeview','ranks','profile'].forEach(v=>$(v).hidden=!token||page!==v);
+  document.querySelectorAll('nav a').forEach(a=>a.className=a.hash.slice(1)===page||(page==='homeview'&&a.hash==='#home')?'on':'');
+  if(token){loadMe();loadLib();if(page==='ranks')loadRanks();}
+}
+function loadLib(){
+  s.emit('library',{token},d=>{
+    if(d.logout)return logout();if(d.error)return;
+    const box=$('mlist');box.textContent='';
+    d.list.forEach(m=>{el('button',m.title+' ('+m.n+' sawal, '+m.minutes+' min) — '+(m.done?'Rank dekho':'Shuru karo'),box).onclick=()=>{
+      if(!m.done&&!confirm('Test abhi shuru hoga aur sirf ek baar de sakte ho. Shuru karein?'))return;
+      s.emit('attempt',{token,id:m.id},r=>{
+        if(r.logout)return logout();if(r.error)return alert(r.error);
+        if(r.code)return join(r.code);
+        $('result').textContent='';const c=el('section','',$('result'));c.className='scroll';el('h2',m.title,c);table(r.board,p=>p.id===1,c);c.scrollIntoView();
+      });
+    };});
+    if(!d.list.length)el('p','Abhi koi saved mock nahi hai',box);
+  });
+}
+function loadRanks(){
+  s.emit('ranks',{token},d=>{
+    if(d.logout)return logout();if(d.error)return alert(d.error);
+    $('all').textContent='';const t=el('table','',$('all'));
+    const row=(c,tag)=>{const tr=el('tr','',t);c.forEach(v=>el(tag,v,tr));return tr;};
+    row(['Rank','Naam','Mock','Marks'],'th');
+    d.list.forEach((u,i)=>{const tr=row([u.rank,u.name,u.tests,u.total],'td');tr.style.animationDelay=Math.min(i,15)*0.06+'s';if(u.me)tr.className='me';});
+  });
+}
+function logout(){token=null;store.set('mockToken','');sessionStorage.removeItem('room');location.hash='';location.reload();}
+function setName(n){myName=n;$('hello').textContent='Namaste, '+n;}
+function loadMe(){
+  s.emit('me',{token},d=>{
+    if(d.logout)return logout();if(d.error)return alert(d.error);
+    setName(d.name);if(document.activeElement.tagName!=='INPUT'){$('pname').value=d.name;$('pphone').value=d.phone;}
+    // wapas aane par pichhla result aur rank dikhao
+    if(d.last&&!sessionStorage.getItem('room')&&!$('result').childElementCount&&!$('paper').childElementCount)saved(d.last);
+    const x=d.stats;$('orank').textContent=x?'#'+x.rank:'-';$('osum').textContent=x?x.tests+' tests, '+x.total+' marks':'Abhi koi test nahi diya';
+    $('history').textContent='';$('last').textContent='';
+    if(x&&!room&&!$('result').textContent){const t=x.history[x.history.length-1],c=el('section','',$('last'));c.className='hero';el('div','Pichhle mock mein rank',c);el('strong','#'+t.rank,c);el('div',t.of+' students mein se, '+t.score+' marks',c);}if(x)x.history.reverse().forEach(t=>el('p',new Date(t.at).toLocaleDateString('en-IN')+' (code '+t.code+'): '+t.score+' marks, rank '+t.rank+'/'+t.of,$('history')));
+  });
+}
+$('go').onclick=()=>s.emit('login',{name:$('lname').value,phone:$('lphone').value},d=>{
+  if(d.error)return alert(d.error);token=d.token;store.set('mockToken',token);setName(d.name);show();
+});
+$('save').onclick=()=>s.emit('update',{token,name:$('pname').value,phone:$('pphone').value},d=>{
+  if(d.logout)return logout();if(d.error)return alert(d.error);setName(d.name);alert('Save ho gaya');
+});
+$('out').onclick=()=>{if(confirm('Logout karein?'))logout();};
+function join(code){
+  s.emit('join',{token,code},d=>{
+    if(d.logout)return logout();
+    if(d.error){sessionStorage.removeItem('room');return alert(d.error);}
+    if(d.old)return saved(d.old);
+    room=d.code;$('last').textContent='';done=d.done;sessionStorage.setItem('room',room);mine=d.ans;done=d.done;
+    $('home').hidden=true;$('lib').hidden=true;$('bar').hidden=false;$('result').textContent='';if(d.paper&&!d.done)draw(d.paper);else $('paper').textContent='';
+  });
+}
+$('join').onclick=()=>join($('code').value.trim());
+s.on('connect',()=>{const c=sessionStorage.getItem('room');if(token&&c)join(c);if(token)loadMe();});
+const rankIn=(board,p)=>1+board.filter(x=>x.score>p.score).length;
+function table(board,you,box){
+  const t=el('table','',box),row=(c,tag)=>{const tr=el('tr','',t);c.forEach(v=>el(tag,v,tr));return tr;};
+  row(['Rank','Naam','Marks','Sahi','Galat'],'th');
+  board.forEach(p=>{const tr=row([rankIn(board,p),p.name,p.score,p.right,p.wrong],'td');if(you(p))tr.className='me';});
+}
+function saved(d){
+  sessionStorage.removeItem('room');$('result').textContent='';
+  const me=d.board.find(p=>p.you);
+  if(me){const h=el('section','',$('result'));h.className='hero';el('div','Pichhle mock mein tumhari rank',h);el('strong','#'+rankIn(d.board,me),h);el('div',me.score+' marks, '+d.board.length+' students mein se',h);}
+  const c=el('section','',$('result'));el('h2','Leaderboard (code '+d.code+')',c);table(d.board,p=>p.you,c);
+}
+function palette(){
+  $('pal').textContent='';if(!st||st.status!=='live')return;
+  list.forEach((q,i)=>{const b=el('button',i+1,$('pal'));if(mine[i]!==undefined)b.className='on';b.onclick=()=>$('q'+i).scrollIntoView({block:'center'});});
+}
+function set(i,o){if(o===null)delete mine[i];else mine[i]=o;s.emit('answer',{i,o});palette();}
+function draw(qs){
+  list=qs;$('paper').textContent='';
+  qs.forEach((q,i)=>{
+    const f=el('fieldset','',$('paper'));f.id='q'+i;f.disabled=done;el('p',(i+1)+'. '+q.q,f);
+    q.options.forEach((o,j)=>{const l=el('label','',f),x=document.createElement('input');x.type='radio';x.name='q'+i;x.checked=mine[i]===j;x.onchange=()=>set(i,j);l.append(x,' '+o);});
+    el('button','Answer hatao',f).onclick=()=>{f.querySelectorAll('input').forEach(x=>x.checked=false);set(i,null);};
+  });
+  palette();
+}
+s.on('paper',q=>{if(!done)draw(q);});
+function bar(){
+  if(!st)return;
+  const left=Math.max(0,Math.ceil((st.end-Date.now()-offset)/1000));
+  $('info').textContent=st.status==='wait'?'Jud gaye: '+st.total+'. Test shuru hone ka wait karo.':st.status==='live'?(done?'Submit ho gaya. ':'')+'Time: '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0'):'Test khatam';
+  $('submit').hidden=st.status!=='live'||done;
+  $('info').className=st.status==='wait'?'wait':st.status==='live'&&left<=60?'low':'';
+}
+s.on('state',d=>{const changed=!st||st.status!==d.status;st=d;offset=d.now-Date.now();bar();if(changed)palette();});
+setInterval(bar,1000);
+$('submit').onclick=()=>{if(!confirm('Submit kar dein?'))return;done=true;s.emit('submit');$('paper').textContent='';$('pal').textContent='';bar();};
+s.on('result',d=>{
+  room=null;st=null;sessionStorage.removeItem('room');$('paper').textContent='';$('pal').textContent='';$('last').textContent='';$('result').textContent='';
+  $('bar').hidden=true;$('submit').hidden=true;$('home').hidden=false;$('lib').hidden=false;scrollTo(0,0);
+  const me=d.board.find(p=>p.id===d.you),hero=el('section','',$('result'));hero.className='hero';
+  el('div','Tumhari rank',hero);el('strong','#'+rankIn(d.board,me),hero);el('div',d.board.length+' students mein se',hero);
+  el('p',me.score+' marks, '+me.right+' sahi, '+me.wrong+' galat, accuracy '+me.acc+'%',hero);
+  const top=el('section','',$('result'));top.className='scroll';el('h2','Leaderboard',top);table(d.board,p=>p.id===d.you,top);
+  setTimeout(()=>{loadMe();loadLib();},1500);
+});
+addEventListener('hashchange',show);show();
+</script></html>
